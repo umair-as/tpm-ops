@@ -58,7 +58,8 @@ unit or dashboard that would otherwise call `version`, `selftest`, `info` and `p
 Exits `1` if the self-test fails or the TPM is locked out. The report is still printed in full,
 and with `--json` it is still a single object (`"healthy":false`). A TPM that failed its self-test
 refuses most commands; whatever it will not answer is shown as `unavailable`, and left out of the
-JSON object, which then also carries `selftest_error`.
+JSON object, which then also carries `selftest_error`. PCRs are likewise unavailable on a TPM with no
+SHA-256 bank, which does not count as unhealthy.
 
 ```
 $ tpm-ops --tcti "swtpm:port=2321" status

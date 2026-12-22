@@ -5,6 +5,7 @@ use anyhow::{Context, Result};
 
 use tss_esapi::{
     constants::{tss::TPM2_PERSISTENT_FIRST, CapabilityType, PropertyTag},
+    interface_types::algorithm::HashingAlgorithm,
     structures::CapabilityData,
     Context as TpmContext,
 };
@@ -12,7 +13,7 @@ use tss_esapi::{
 use crate::commands::{read_identity, read_pcr_digests, TpmIdentity, GIT_HASH, VERSION};
 use crate::nv::nv_entries;
 use crate::output::{print_json, Json};
-use crate::tpm::{list_handles, PERSISTENT_SRK_HANDLE};
+use crate::tpm::{allocated_hash_algorithms, list_handles, PERSISTENT_SRK_HANDLE};
 
 /// PCRs reported by `status`: firmware, firmware config, secure-boot state.
 const STATUS_PCRS: [u8; 3] = [0, 1, 7];
@@ -87,7 +88,11 @@ fn read_nv(context: &mut TpmContext) -> Result<NvSummary> {
     })
 }
 
-fn read_pcrs(context: &mut TpmContext) -> Result<Vec<(u8, String)>> {
+/// `None` if this TPM has no SHA-256 bank, which is a valid configuration.
+fn read_pcrs(context: &mut TpmContext) -> Result<Option<Vec<(u8, String)>>> {
+    if !allocated_hash_algorithms(context)?.contains(&HashingAlgorithm::Sha256) {
+        return Ok(None);
+    }
     STATUS_PCRS
         .iter()
         .map(|&index| {
@@ -97,7 +102,8 @@ fn read_pcrs(context: &mut TpmContext) -> Result<Vec<(u8, String)>> {
                 .ok_or_else(|| anyhow::anyhow!("TPM returned no value for PCR {}", index))?;
             Ok((index, hex::encode(digest)))
         })
-        .collect()
+        .collect::<Result<_>>()
+        .map(Some)
 }
 
 /// A TPM that failed its self-test refuses most commands, so what it will not
@@ -128,7 +134,7 @@ impl Report {
             lockout: available(ok, read_lockout(context))?,
             persistent: available(ok, list_handles(context, TPM2_PERSISTENT_FIRST))?,
             nv: available(ok, read_nv(context))?,
-            pcrs: available(ok, read_pcrs(context))?,
+            pcrs: available(ok, read_pcrs(context))?.flatten(),
             selftest_error,
         })
     }

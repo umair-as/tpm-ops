@@ -229,8 +229,19 @@ pub(crate) fn counter_read(context: &mut TpmContext, index: u32) -> Result<u64> 
 /// increment happened: a caller that retried would count twice.
 pub(crate) fn counter_increment(context: &mut TpmContext, index: u32) -> Result<u64> {
     let (handle, attributes) = load_counter(context, index)?;
-    read_auth(handle, attributes)
-        .with_context(|| format!("Refusing to increment 0x{:08X}", index))?;
+    // Attributes alone do not prove a read will work (the index may have a
+    // password), so do a real one. That needs a first increment to have happened.
+    let readable = if attributes.written() {
+        read(context, handle, attributes).map(|_| ())
+    } else {
+        read_auth(handle, attributes).map(|_| ())
+    };
+    readable.with_context(|| {
+        format!(
+            "Refusing to increment 0x{:08X}: its value cannot be read",
+            index
+        )
+    })?;
     increment(context, handle, attributes)?;
     read(context, handle, attributes).with_context(|| {
         format!(
