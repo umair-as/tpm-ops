@@ -2,6 +2,7 @@
 
 mod cli;
 mod commands;
+mod csr;
 mod keys;
 mod nv;
 mod output;
@@ -197,6 +198,25 @@ fn run(cli: Cli) -> Result<()> {
             } => {
                 let handle = resolve_handle(handle, handle_flag)?;
                 keys::cmd_key_export_pub(&mut context, &handle)
+            }
+            KeyCommands::Csr {
+                handle,
+                handle_flag,
+                cn,
+                org,
+                policy_pcrs,
+                out,
+            } => {
+                let handle = resolve_handle(handle, handle_flag)?;
+                csr::cmd_key_csr(
+                    &mut context,
+                    &handle,
+                    &cn,
+                    org.as_deref(),
+                    policy_pcrs.as_deref(),
+                    out.as_deref(),
+                    json,
+                )
             }
         },
         Commands::Nv(sub) => match sub {

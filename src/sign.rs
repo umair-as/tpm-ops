@@ -68,6 +68,16 @@ pub(crate) fn sign_with_persistent_key(
     handle_str: &str,
     policy_pcrs: Option<&str>,
 ) -> Result<(bool, String, Vec<u8>)> {
+    sign_bytes_with_persistent_key(context, data.as_bytes(), handle_str, policy_pcrs)
+}
+
+/// The binary form of [`sign_with_persistent_key`].
+pub(crate) fn sign_bytes_with_persistent_key(
+    context: &mut TpmContext,
+    data: &[u8],
+    handle_str: &str,
+    policy_pcrs: Option<&str>,
+) -> Result<(bool, String, Vec<u8>)> {
     let handle_val = parse_handle(handle_str)?;
     let obj_handle = persistent_to_esys(context, handle_val)?;
     let key_handle = KeyHandle::from(obj_handle);
@@ -92,8 +102,7 @@ pub(crate) fn sign_with_persistent_key(
         _ => {}
     }
 
-    let data_bytes = data.as_bytes();
-    let buffer = MaxBuffer::try_from(data_bytes).context("Data too large")?;
+    let buffer = MaxBuffer::try_from(data).context("Data too large")?;
 
     let (digest, ticket) = context
         .hash(buffer, HashingAlgorithm::Sha256, Hierarchy::Null)

@@ -318,6 +318,38 @@ MIIBCgKCAQEAlx+gc+tVjXN2oGb9UaSSIEZ+frXhGy8ZXLNkhzK45gaz7mzVyL4S
 -----END RSA PUBLIC KEY-----
 ```
 
+## `key csr <handle> --cn <name> [--org <name>] [--policy-pcrs <list>] [--out <file>]`
+
+Creates a PKCS#10 certificate signing request for a persistent signing key (RSA, or ECC P-256).
+The TPM signs the request, so the private key never leaves the chip; only the request goes to the
+CA. Prints PEM, or writes it to `--out`.
+
+```
+$ tpm-ops --tcti "swtpm:port=2321" key create --algo ecc --persist 0x81000010
+$ tpm-ops --tcti "swtpm:port=2321" key csr 0x81000010 --cn my-gateway --out gateway.csr
+Certificate request written to gateway.csr [OK]
+
+$ openssl req -in gateway.csr -verify -noout -subject
+Certificate request self-signature verify OK
+subject=CN = my-gateway
+```
+
+The request contains the subject and public key only. Key usage, lifetime and names other than the
+subject are for the CA to set. The self-signature proves that the requester can use the key, not that the key
+is inside a TPM, so the CA has to know that the request came from the right device.
+
+Policy-bound keys need the same `--policy-pcrs` list they were created with. Storage keys such as
+the SRK are refused.
+
+For a TLS client identity:
+
+- Use an ECC key. `key create --algo rsa` fixes the signature scheme to RSASSA, and TLS 1.3 requires
+  RSA-PSS, so the handshake fails.
+- Do not set an OpenSSL property query that prefers the `tpm2` provider for everything. The TPM
+  would then also verify the peer's certificates, which fails for key sizes it does not support
+  (seen with an RSA-4096 CA on swtpm).
+- Avoid handle `0x81000001`: systemd uses it for its own storage key.
+
 ## `nv list`
 
 Lists every defined NV index with its type, size, and whether it has been written.

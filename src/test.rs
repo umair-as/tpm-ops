@@ -5,6 +5,7 @@ use crate::commands::{
     cmd_hash, cmd_info, cmd_pcr, cmd_random, cmd_selftest, hash_bytes, pcr_extend, pcr_reset,
     random_bytes, read_pcr_digests,
 };
+use crate::csr::create_csr;
 use crate::keys::{cmd_key_create, cmd_key_delete};
 use crate::nv::{counter_create, counter_delete, counter_increment, counter_read, nv_entries};
 use crate::quote::{cmd_quote, cmd_quote_verify, quote_public_fingerprint_from_file};
@@ -186,6 +187,9 @@ fn cmd_test_sign_verify(context: &mut TpmContext) -> Result<()> {
                 );
             }
             println!("  Tampered message correctly rejected [OK]");
+
+            println!("  Creating a certificate request...");
+            create_csr(context, handle_str, "tpm-ops-test", None, None)?;
             Ok(())
         })();
 

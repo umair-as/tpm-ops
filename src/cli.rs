@@ -360,6 +360,35 @@ pub(crate) enum KeyCommands {
         #[arg(short = 'k', long = "handle", conflicts_with = "handle")]
         handle_flag: Option<String>,
     },
+
+    /// Create a certificate signing request (PKCS#10) for a persistent key
+    #[command(
+        after_help = "Example: tpm-ops key csr 0x81000010 --cn my-gateway --out gateway.csr"
+    )]
+    Csr {
+        /// Persistent handle of a signing key (e.g. 0x81000010)
+        handle: Option<String>,
+
+        /// Persistent handle (alternative to the positional form)
+        #[arg(short = 'k', long = "handle", conflicts_with = "handle")]
+        handle_flag: Option<String>,
+
+        /// Subject common name, usually the device ID
+        #[arg(long)]
+        cn: String,
+
+        /// Subject organization
+        #[arg(long)]
+        org: Option<String>,
+
+        /// PCR list the key was created with (policy-bound keys only)
+        #[arg(long)]
+        policy_pcrs: Option<String>,
+
+        /// Write the PEM request to this file instead of stdout
+        #[arg(short, long)]
+        out: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]

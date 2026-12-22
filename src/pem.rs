@@ -9,25 +9,34 @@ fn der_length(len: usize) -> Vec<u8> {
     }
 }
 
-/// Wrap content in a DER SEQUENCE.
-fn der_sequence(content: &[u8]) -> Vec<u8> {
-    let mut out = vec![0x30];
+/// Encode one DER element: tag, length, content.
+pub(crate) fn der_tlv(tag: u8, content: &[u8]) -> Vec<u8> {
+    let mut out = vec![tag];
     out.extend_from_slice(&der_length(content.len()));
     out.extend_from_slice(content);
     out
 }
 
-/// Encode a positive INTEGER (prepend 0x00 if high bit set).
-fn der_integer(bytes: &[u8]) -> Vec<u8> {
-    let mut out = vec![0x02];
-    if !bytes.is_empty() && bytes[0] & 0x80 != 0 {
-        out.extend_from_slice(&der_length(bytes.len() + 1));
-        out.push(0x00);
-    } else {
-        out.extend_from_slice(&der_length(bytes.len()));
+/// Wrap content in a DER SEQUENCE.
+pub(crate) fn der_sequence(content: &[u8]) -> Vec<u8> {
+    der_tlv(0x30, content)
+}
+
+/// Encode an unsigned big-endian number as a minimal, non-negative INTEGER.
+pub(crate) fn der_integer(bytes: &[u8]) -> Vec<u8> {
+    let first = bytes.iter().position(|&b| b != 0).unwrap_or(bytes.len());
+    let mut value = bytes[first..].to_vec();
+    if value.first().is_none_or(|&b| b & 0x80 != 0) {
+        value.insert(0, 0x00);
     }
-    out.extend_from_slice(bytes);
-    out
+    der_tlv(0x02, &value)
+}
+
+/// Encode a BIT STRING of whole bytes.
+pub(crate) fn der_bit_string(content: &[u8]) -> Vec<u8> {
+    let mut bits = vec![0x00];
+    bits.extend_from_slice(content);
+    der_tlv(0x03, &bits)
 }
 
 /// Encode RSA public key in PKCS#1 DER format (RSAPublicKey).
@@ -35,6 +44,16 @@ pub(crate) fn encode_rsa_pubkey_der(modulus: &[u8], exponent: &[u8]) -> Vec<u8> 
     let mut content = der_integer(modulus);
     content.extend_from_slice(&der_integer(exponent));
     der_sequence(&content)
+}
+
+/// Encode an RSA public key in SubjectPublicKeyInfo DER format.
+pub(crate) fn encode_rsa_spki_der(modulus: &[u8], exponent: &[u8]) -> Vec<u8> {
+    // rsaEncryption (1.2.840.113549.1.1.1) with NULL parameters
+    let mut spki = der_sequence(&[
+        0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01, 0x05, 0x00,
+    ]);
+    spki.extend_from_slice(&der_bit_string(&encode_rsa_pubkey_der(modulus, exponent)));
+    der_sequence(&spki)
 }
 
 /// Encode an EC public key in SubjectPublicKeyInfo DER format.
@@ -47,14 +66,9 @@ pub(crate) fn encode_ec_pubkey_der(uncompressed_point: &[u8], named_curve_oid: &
     algo_id.extend_from_slice(named_curve_oid);
     let algo_seq = der_sequence(&algo_id);
 
-    let mut bitstring = vec![0x03];
-    bitstring.extend_from_slice(&der_length(uncompressed_point.len() + 1));
-    bitstring.push(0x00);
-    bitstring.extend_from_slice(uncompressed_point);
-
     let mut spki = Vec::new();
     spki.extend_from_slice(&algo_seq);
-    spki.extend_from_slice(&bitstring);
+    spki.extend_from_slice(&der_bit_string(uncompressed_point));
     der_sequence(&spki)
 }
 
@@ -105,6 +119,14 @@ mod tests {
         assert_eq!(base64_encode(b"f"), "Zg==");
         assert_eq!(base64_encode(b"fo"), "Zm8=");
         assert_eq!(base64_encode(b"foo"), "Zm9v");
+    }
+
+    #[test]
+    fn integers_are_minimal_and_non_negative() {
+        assert_eq!(der_integer(&[0x00, 0x00, 0x7F]), [0x02, 0x01, 0x7F]);
+        assert_eq!(der_integer(&[0x00, 0x80]), [0x02, 0x02, 0x00, 0x80]);
+        assert_eq!(der_integer(&[0x00]), [0x02, 0x01, 0x00]);
+        assert_eq!(der_integer(&[]), [0x02, 0x01, 0x00]);
     }
 
     #[test]
