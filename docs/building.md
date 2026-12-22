@@ -94,7 +94,9 @@ Two distinct test layers exist:
 - **`cargo test`** — the `#[cfg(test)]` unit tests (pure helpers: nonce/fingerprint validation,
   EC coordinate padding, the PCR extend/reset safety gate). No TPM needed.
 - **The `test` subcommand** (shown above) — the live validation suite against a real TPM or
-  `swtpm`. This is what CI runs. See [commands.md](commands.md#test) for what it covers.
+  `swtpm`. See [commands.md](commands.md#test) for what it covers.
+
+CI runs both.
 
 Use a fresh `swtpm` state directory (`rm -rf /tmp/swtpm/*`, restart `swtpm`) whenever you need a
 clean PCR baseline — PCR extends are not undoable except by resetting the affected PCR or
@@ -103,9 +105,8 @@ restarting the simulator entirely.
 ## Reproducing CI's supply-chain checks locally
 
 `Cargo.lock` is committed so builds, audits, and SBOMs resolve the same dependency versions. CI
-runs RustSec vulnerability scanning and CycloneDX SBOM generation on every push and PR (plus a
-weekly rescan for newly published advisories), and a separate license/source/duplicate-dependency
-policy check ([`deny.toml`](../deny.toml)) whenever `Cargo.toml`/`Cargo.lock`/`deny.toml` change.
+runs RustSec vulnerability scanning and a license/source/duplicate-dependency policy check
+([`deny.toml`](../deny.toml)) on every PR, and generates the CycloneDX SBOM on pushes to `main`.
 To reproduce locally:
 
 ```bash

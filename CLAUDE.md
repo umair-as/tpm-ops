@@ -78,7 +78,7 @@ The global `--tcti` flag selects the transport for every command; it defaults to
 
 ## CI and supply chain
 
-`.github/workflows/ci.yml` runs on push/PR to `main` plus a weekly cron: `cargo fmt --check`, `cargo clippy --locked -D warnings`, `cargo build --release --locked`, the `swtpm` integration suite, `cargo audit --deny warnings` (pinned `cargo-audit`), and a CycloneDX 1.5 SBOM (`cargo-cyclonedx`). `.github/workflows/attest.yml` is a **separate privileged workflow that runs only on push to `main`** — it holds the OIDC/attestation write credentials and is kept apart from PR CI so PR-authored workflow changes can't obtain them. `Cargo.lock` is committed; keep it in sync.
+`.github/workflows/ci.yml` runs on push/PR to `main`: `cargo fmt --check`, `cargo clippy --locked -D warnings`, `cargo test`, `cargo build --release --locked`, the `swtpm` integration suite, `cargo audit --deny warnings` (pinned `cargo-audit` release binary, checked by SHA-256), and, on `main` only, a CycloneDX 1.5 SBOM (`cargo-cyclonedx`). A new push to a PR cancels its superseded run. Every job here is a required check, so skip one with a job-level `if:` (counts as passed), never with a trigger or path filter (blocks every PR). `.github/workflows/attest.yml` is a **separate privileged workflow that runs only on push to `main`** — it holds the OIDC/attestation write credentials and is kept apart from PR CI so PR-authored workflow changes can't obtain them. `Cargo.lock` is committed; keep it in sync.
 
 `rust-toolchain.toml` pins the stable channel with rustfmt+clippy. Formatting/clippy drift between local and CI toolchains has repeatedly broken CI — always run `cargo fmt` and `cargo clippy --locked -- -D warnings` before pushing, and expect the exact pinned toolchain to matter.
 

@@ -9,6 +9,12 @@ on:
   pull_request:
     branches: [main]
 
+# A new push to a PR cancels the run for the commit it replaces. Pushes to
+# main each get their own group, so those runs always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   RUST_LOG: error
@@ -46,6 +52,9 @@ jobs:
 
       - name: cargo clippy
         run: cargo clippy --locked -- -D warnings
+
+      - name: cargo test
+        run: cargo test --locked
 
       - name: cargo build
         run: cargo build --release --locked
@@ -194,7 +203,19 @@ jobs:
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
 
       - name: Install pinned RustSec auditor
-        run: cargo install cargo-audit --version 0.22.2 --locked
+        # Upstream's release binary; compiling it took most of this job's time.
+        # To update, change both the version and the SHA-256.
+        env:
+          VERSION: 0.22.2
+          SHA256: ab28a1bdb54db4d5d8ad5981cf1f959410370b3d28250dbd35f6a44248620e39
+        run: |
+          name="cargo-audit-x86_64-unknown-linux-gnu-v${VERSION}"
+          cd "$RUNNER_TEMP"
+          curl -sSfL --retry 3 -o "$name.tgz" \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v${VERSION}/$name.tgz"
+          echo "$SHA256  $name.tgz" | sha256sum --check
+          tar -xzf "$name.tgz"
+          install -m 755 "$name/cargo-audit" ~/.cargo/bin/cargo-audit
 
       - name: Audit locked dependencies
         run: cargo audit --deny warnings
@@ -218,6 +239,9 @@ jobs:
 
   sbom:
     name: CycloneDX SBOM
+    # Only main needs an SBOM. This is a required check: skipping it with a job
+    # condition counts as passed, while a trigger filter would block every PR.
+    if: github.event_name == 'push'
     runs-on: ubuntu-26.04
     permissions:
       contents: read
