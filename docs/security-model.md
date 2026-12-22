@@ -71,6 +71,26 @@ If you do pass `--force` to extend a boot-measurement PCR (0–15): understand t
 persists until the next reboot, cannot be undone, and will invalidate any sealed data or
 policy-bound key whose policy covers that PCR.
 
+## NV counters and anti-rollback
+
+`nv counter` provides the TPM half of an anti-rollback check: a number that software can raise but
+not lower. An updater compares a security version carried in a signed bundle with it, and refuses
+older bundles. The comparison, and the decision when to increment, belong to the updater — this
+tool only keeps the number.
+
+- **Deleting does not reset it.** A recreated counter starts above the highest value any counter on
+  that TPM ever had. The suite checks this (`test --nv-counter`).
+- **Deleting is still possible.** Counters are written and removed with owner authorization, which
+  is empty unless you set one, so root can delete a counter. Treat a missing counter as a failure,
+  never as "no minimum version".
+- **Do not compare against the raw value alone.** The start value differs between devices. Record it
+  at provisioning and compare relative to it; protect that record as carefully as the counter.
+- **Reading needs no authorization** beyond access to the TPM device, and counters are exempt from
+  dictionary-attack lockout, so a locked-out TPM can still be checked.
+
+This guards the update path, not a compromised root, and it does not stop a bootloader from falling
+back to an older slot that is already installed.
+
 ## Platform boot security model on this target
 
 Measured boot — PCRs reflecting "this specific firmware/kernel actually ran unmodified" — is not

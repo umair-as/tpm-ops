@@ -79,11 +79,39 @@ pub(crate) fn persistent_handle_exists(context: &mut TpmContext, handle_val: u32
         return Ok(false);
     }
 
+    handle_exists(context, handle_val)
+}
+
+/// List every handle of the same type (top byte) as `first`, starting there.
+pub(crate) fn list_handles(context: &mut TpmContext, first: u32) -> Result<Vec<u32>> {
+    let mut found = Vec::new();
+    let mut next = first;
+    loop {
+        let (data, more) = context
+            .get_capability(CapabilityType::Handles, next, 32)
+            .context("Failed to enumerate TPM handles")?;
+        let CapabilityData::Handles(handles) = data else {
+            anyhow::bail!("TPM returned an unexpected capability type");
+        };
+        found.extend(handles.as_ref().iter().map(|&h| u32::from(h)));
+        match found.last() {
+            Some(&last) if more && last >= next => next = last + 1,
+            _ => return Ok(found),
+        }
+    }
+}
+
+/// Check whether a correctly typed handle (persistent or NV) is defined.
+///
+/// Like `persistent_handle_exists`, this probes with GetCapability so that an
+/// absent handle does not trigger tss2 C-library error logs. The caller must
+/// have checked the handle's type byte.
+pub(crate) fn handle_exists(context: &mut TpmContext, handle_val: u32) -> Result<bool> {
     // GetCapability returns handles >= property, up to count. Ask for 1 starting
     // at our exact handle — if it exists it will be the first (and only) result.
     let (cap, _more) = context
         .get_capability(CapabilityType::Handles, handle_val, 1)
-        .context("Failed to query persistent handles")?;
+        .context("Failed to query TPM handles")?;
 
     if let CapabilityData::Handles(handles) = cap {
         for &h in handles.as_ref() {

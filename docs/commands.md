@@ -49,6 +49,30 @@ Spec Revision: 1.64
 TPM is accessible and responding [OK]
 ```
 
+## `status`
+
+One read-only health report: self-test, identity, dictionary-attack lockout, which hierarchies
+have an auth value set, persistent handles, NV indices, and PCRs 0, 1 and 7. Meant for a health
+unit or dashboard that would otherwise call `version`, `selftest`, `info` and `pcr` separately.
+
+Exits `1` if the self-test fails or the TPM is locked out. The report is still printed in full,
+and with `--json` it is still a single object (`"healthy":false`).
+
+```
+$ tpm-ops --tcti "swtpm:port=2321" status
+TPM status: HEALTHY
+  tpm-ops:     0.4.0 (b59b5a9)
+  TPM:         IBM SW   TPM, firmware 8217.4131, spec 1.64
+  Self-test:   passed
+  Lockout:     no (0 of 3 auth failures)
+  Auth set:    owner no, endorsement no, lockout no
+  Keys:        0 persistent (SRK absent)
+  NV:          1 index(es), 1 counter(s), room for 25 more counter(s)
+  PCR 0:       0000000000000000000000000000000000000000000000000000000000000000
+  PCR 1:       0000000000000000000000000000000000000000000000000000000000000000
+  PCR 7:       0000000000000000000000000000000000000000000000000000000000000000
+```
+
 ## `selftest [--full]`
 
 Runs the TPM's self-test. `--full` is slower but more thorough than the default incremental test.
@@ -291,6 +315,54 @@ MIIBCgKCAQEAlx+gc+tVjXN2oGb9UaSSIEZ+frXhGy8ZXLNkhzK45gaz7mzVyL4S
 -----END RSA PUBLIC KEY-----
 ```
 
+## `nv list`
+
+Lists every defined NV index with its type, size, and whether it has been written.
+
+```
+$ tpm-ops --tcti "swtpm:port=2321" nv list
+  INDEX        TYPE       SIZE  WRITTEN  NOTE
+  0x01500001   counter       8  yes
+
+1 NV index(es) found.
+```
+
+## `nv counter create|read|increment --index <index>`
+
+A monotonic counter held by the TPM. It can only go up — see
+[security-model.md](security-model.md#nv-counters-and-anti-rollback) for what that does and does
+not protect against.
+
+`create` accepts indices in `0x01400000`–`0x01BFFFFF`; the ranges around it belong to the TPM
+manufacturer and the TCG. It also gives the counter its first value, because the TPM refuses to
+read one that was never incremented. **Record the start value it prints: it is not always 1.** A
+new counter starts above the highest value any counter on that TPM has reached, deleted ones
+included.
+
+`increment` adds 1, cannot be undone, and prints the new value. `read` and `increment` refuse an
+index that is absent or is not a counter.
+
+```
+$ tpm-ops --tcti "swtpm:port=2321" nv counter create --index 0x01500001
+Created NV counter 0x01500001
+  Value: 1
+  NOTE: record this start value. It is not always 1: a new counter starts above the highest value any counter on this TPM has reached.
+
+$ tpm-ops --tcti "swtpm:port=2321" nv counter increment --index 0x01500001
+Incremented NV counter 0x01500001
+  Value: 2
+
+$ tpm-ops --tcti "swtpm:port=2321" --json nv counter read --index 0x01500001
+{"schema":"tpm-ops.nv-counter-read.v1","index":"0x01500001","value":2}
+
+$ tpm-ops --tcti "swtpm:port=2321" nv counter read --index 0x01500009; echo "exit=$?"
+Error: No NV index found at 0x01500009
+exit=1
+```
+
+There is no delete command, on purpose. To remove a counter created by mistake, use
+`tpm2_nvundefine -C o <index>` from tpm2-tools.
+
 ## `seal <data> --pcrs <list> --out <file>`
 
 Seals `<data>` (small payloads only — a few hundred bytes at most) to the current value of the
@@ -389,13 +461,18 @@ This is what the blob claims — it is NOT verified or trusted.
 Only trust a fingerprint obtained through a separate, out-of-band channel.
 ```
 
-## `test`
+## `test [--nv-counter]`
 
-Runs the full validation suite (12 tests as of this writing) against whatever TPM `--tcti`
+Runs the full validation suite (13 tests as of this writing) against whatever TPM `--tcti`
 points at — every command above, plus negative-path checks (tampered signatures, wrong PCR
 policy, PCR state changed after key creation). Reserves persistent handles `0x81000FFC`–
 `0x81000FFF` for the duration and refuses to run if any are already occupied. Idempotent: running
 it twice in a row leaves the TPM in the same state both times.
+
+Test 13 (NV counters) is skipped unless you pass `--nv-counter`. It cleans up its index
+(`0x01800FFF`), but a TPM never forgets the highest value a counter has reached, so each run
+permanently raises the start value of counters created later on that chip. Use it freely on
+`swtpm`; think first on a device whose counters matter.
 
 ```
 $ tpm-ops --tcti "swtpm:port=2321" test
@@ -405,5 +482,7 @@ $ tpm-ops --tcti "swtpm:port=2321" test
 ...
 --- Test 12: Policy-Bound Key (PCR Policy Session) ---
 ...
+--- Test 13: NV Monotonic Counter ---
+  SKIPPED: leaves a permanent trace on the TPM; enable with --nv-counter
 === All Tests Passed! ===
 ```

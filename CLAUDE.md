@@ -31,7 +31,7 @@ cargo run --release -- --tcti "swtpm:port=2321" test
 
 Two distinct test layers exist and are easy to confuse:
 - **`cargo test`** runs the `#[cfg(test)]` unit tests (in `keys.rs`, `quote.rs`) — pure functions like nonce/fingerprint validation and EC coordinate padding. No TPM.
-- **The `test` subcommand** (`src/test.rs`) is the real hardware/`swtpm` validation suite. CI runs it against `swtpm`. It reserves persistent handles `0x81000FFC`–`0x81000FFF` (`0x81000FFC` is the policy-bound-key test), refuses to run if any are occupied, and never deletes a pre-existing key.
+- **The `test` subcommand** (`src/test.rs`) is the real hardware/`swtpm` validation suite. CI runs it against `swtpm`. It reserves persistent handles `0x81000FFC`–`0x81000FFF` (`0x81000FFC` is the policy-bound-key test), refuses to run if any are occupied, and never deletes a pre-existing key. `test --nv-counter` (used by CI) adds the NV counter test at reserved index `0x01800FFF`; it is opt-in because it permanently raises the start value of later counters on that TPM.
 
 ### Running against swtpm (no hardware)
 
@@ -61,6 +61,10 @@ The global `--tcti` flag selects the transport for every command; it defaults to
 **Key/algorithm conventions.** Signing keys are RSA-2048 (RSA-SSA, SHA-256) or ECC P-256 (ECDSA, SHA-256), always unrestricted signing children. Attestation Keys (AKs) for `quote` are *restricted* signing keys with `no_da`. ECC signatures are serialized as `R||S`, each component left-padded to 32 bytes — this padding convention is load-bearing across `sign`/`verify`/`quote`. **PCR-policy-bound signing keys** (`key create --policy-pcrs <list>`) are still unrestricted signing children — never `restricted` — but swap `user_with_auth(true)` for `user_with_auth(false)` + `admin_with_policy(true)` and carry a `PolicyPCR` digest (computed over current PCR state at creation time) as the object's auth policy, mirroring `sealed_public()` in `seal.rs`. The PCR list is not recoverable from the key afterward (a policy digest is one-way) — callers must resupply the same list to `sign --policy-pcrs`. `sign` performs no client-side check of whether current PCR state satisfies the policy; the TPM alone decides, and a refusal is surfaced as a stable `Sign refused by TPM: ...` message rather than a raw tss2 error.
 
 **`pcr extend`/`pcr reset` safety rule.** PCR extends are irreversible until reboot and PCRs 0-15 cannot be reset at all. `pcr extend` refuses any index outside `{16, 23}` unless `--force` is passed; `pcr reset` refuses any index outside `{16, 23}` unconditionally. The check is a pure, unit-tested function (`check_pcr_extend_allowed`/`check_pcr_reset_allowed` in `commands.rs`) — do not inline the gate into the `cmd_*` printer. CLI shape: an optional clap-derive subcommand nested on the existing `Pcr` variant (`action: Option<PcrAction>`), so bare `pcr`/`pcr -i 0`/`pcr --index 0 --algo sha256` keep resolving to read behavior unchanged.
+
+**NV counters (`nv.rs`).** A counter's start value is arbitrary, because the TPM starts it above the highest value any earlier counter reached — never assume 1, in code or docs. `nv counter create` increments once so the counter is readable, and rolls the index back if that fails. There is deliberately no CLI delete. Probe with `handle_exists` before loading an index, for the same tss2-stderr reason as persistent handles.
+
+**`status` (`status.rs`)** reads changing properties with `live_property`, because `Context::get_tpm_property` caches for the life of the context. An unhealthy TPM exits 1 through `process::exit` after the report, so `--json` still prints one object.
 
 **On-disk blob formats.** `seal` and `quote` write plain-text `key=value` files with a magic first line (`TPM_OPS_SEALED_V1`, `TPM_OPS_QUOTE_V1`). Parsers reject on a wrong magic and on any missing field. If you add a field, bump the magic version.
 

@@ -55,6 +55,13 @@ pub(crate) enum Commands {
     #[command(after_help = "Example: tpm-ops info")]
     Info,
 
+    /// Report overall TPM health in one read-only call
+    ///
+    /// Combines self-test, identity, lockout state, key and NV inventory, and
+    /// PCRs 0, 1 and 7. Exits 1 if the self-test fails or the TPM is locked out.
+    #[command(after_help = "Example: tpm-ops --json status")]
+    Status,
+
     /// Run TPM self-test and report health status
     ///
     /// Not to be confused with the `test` subcommand (the live TPM/swtpm
@@ -255,9 +262,18 @@ pub(crate) enum Commands {
     #[command(subcommand)]
     Key(KeyCommands),
 
+    /// Inspect NV indices and manage monotonic counters
+    #[command(subcommand)]
+    Nv(NvCommands),
+
     /// Run the live TPM/swtpm integration suite (not `cargo test` — see CLAUDE.md)
     #[command(alias = "selftest-suite")]
-    Test,
+    Test {
+        /// Also test NV counters. Permanently raises the start value of any
+        /// counter created later on this TPM, so avoid it on production devices
+        #[arg(long)]
+        nv_counter: bool,
+    },
 
     /// Show version and build information
     Version,
@@ -343,5 +359,43 @@ pub(crate) enum KeyCommands {
         /// Persistent handle (alternative to the positional form)
         #[arg(short = 'k', long = "handle", conflicts_with = "handle")]
         handle_flag: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum NvCommands {
+    /// List defined NV indices
+    #[command(after_help = "Example: tpm-ops nv list")]
+    List,
+
+    /// Manage monotonic counters, which can only ever go up
+    #[command(subcommand)]
+    Counter(CounterCommands),
+}
+
+#[derive(Subcommand)]
+pub(crate) enum CounterCommands {
+    /// Create a counter and print its start value (not always 1)
+    #[command(after_help = "Example: tpm-ops nv counter create --index 0x01500001")]
+    Create {
+        /// NV index in 0x01400000..0x01BFFFFF
+        #[arg(short, long)]
+        index: String,
+    },
+
+    /// Read a counter
+    #[command(after_help = "Example: tpm-ops --json nv counter read --index 0x01500001")]
+    Read {
+        /// NV index of the counter
+        #[arg(short, long)]
+        index: String,
+    },
+
+    /// Add 1 to a counter and print the new value (irreversible)
+    #[command(after_help = "Example: tpm-ops nv counter increment --index 0x01500001")]
+    Increment {
+        /// NV index of the counter
+        #[arg(short, long)]
+        index: String,
     },
 }
