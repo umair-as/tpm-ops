@@ -20,6 +20,7 @@ history.
 
 - Update picky-asn1-x509 to 0.12.1 for current stable Rust ([b4bba7f](https://github.com/umair-as/tpm-ops/commit/b4bba7fb3698fe2bb1605d4408a6704f8aadf531))
 - Prove a counter readable before incrementing, tolerate a missing SHA-256 bank ([708d28e](https://github.com/umair-as/tpm-ops/commit/708d28eb30ddb386e0b19a309f903697690739ce))
+- Refuse unwritten counters and report NV and PCR state accurately ([6983db9](https://github.com/umair-as/tpm-ops/commit/6983db94c10ec4fa6ad43b51e6a741ad2820d6e2))
 
 ### Build and CI
 
