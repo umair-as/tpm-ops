@@ -22,7 +22,7 @@ use tss_esapi::{
 };
 
 use crate::output::{print_json, Json};
-use crate::pem::{der_to_pem, encode_ec_pubkey_der, encode_rsa_pubkey_der};
+use crate::pem::{der_to_pem, encode_ec_pubkey_der, encode_rsa_pubkey_der, encode_rsa_spki_der};
 use crate::tpm::{
     create_srk, parse_handle, parse_pcr_indices, pcr_policy_digest, pcr_selection_sha256,
     persistent_handle_exists, persistent_to_esys, PERSISTENT_SRK_HANDLE,
@@ -559,33 +559,28 @@ fn confirm_delete(handle_val: u32) -> Result<bool> {
     Ok(answer == "y" || answer == "yes")
 }
 
-/// Export the public portion of a persistent key as PEM.
-pub(crate) fn cmd_key_export_pub(context: &mut TpmContext, handle_str: &str) -> Result<()> {
-    let handle_val = parse_handle(handle_str)?;
-    let obj_handle = persistent_to_esys(context, handle_val)?;
-    let key_handle = KeyHandle::from(obj_handle);
+/// The RSA exponent as big-endian bytes (the TPM reports the default as 0).
+fn rsa_exponent_bytes(exponent: RsaExponent) -> Vec<u8> {
+    let value = match exponent.value() {
+        0 => 65_537,
+        value => value,
+    };
+    value
+        .to_be_bytes()
+        .into_iter()
+        .skip_while(|&byte| byte == 0)
+        .collect()
+}
 
-    let (public, _, _) = context
-        .read_public(key_handle)
-        .context("Failed to read public area")?;
-
+/// Encode a public area as SubjectPublicKeyInfo DER.
+pub(crate) fn public_key_spki_der(public: &Public) -> Result<Vec<u8>> {
     match public {
         Public::Rsa {
             parameters, unique, ..
-        } => {
-            let exponent = match parameters.exponent().value() {
-                0 => 65_537,
-                value => value,
-            };
-            let exponent_bytes = exponent.to_be_bytes();
-            let first_nonzero = exponent_bytes
-                .iter()
-                .position(|&byte| byte != 0)
-                .unwrap_or(exponent_bytes.len() - 1);
-            let der = encode_rsa_pubkey_der(unique.value(), &exponent_bytes[first_nonzero..]);
-            let pem = der_to_pem(&der, "RSA PUBLIC KEY");
-            println!("{}", pem);
-        }
+        } => Ok(encode_rsa_spki_der(
+            unique.value(),
+            &rsa_exponent_bytes(parameters.exponent()),
+        )),
         Public::Ecc {
             parameters, unique, ..
         } => {
@@ -603,20 +598,35 @@ pub(crate) fn cmd_key_export_pub(context: &mut TpmContext, handle_str: &str) -> 
                 EccCurve::NistP521 => (&[0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x23], 66),
                 curve => anyhow::bail!("PEM export does not support ECC curve {:?}", curve),
             };
-            let x = pad_ec_coordinate(unique.x().value(), coordinate_size)?;
-            let y = pad_ec_coordinate(unique.y().value(), coordinate_size)?;
-            let mut point = Vec::with_capacity(1 + x.len() + y.len());
-            point.push(0x04);
-            point.extend_from_slice(&x);
-            point.extend_from_slice(&y);
-
-            let der = encode_ec_pubkey_der(&point, curve_oid);
-            let pem = der_to_pem(&der, "PUBLIC KEY");
-            println!("{}", pem);
+            let mut point = vec![0x04];
+            point.extend_from_slice(&pad_ec_coordinate(unique.x().value(), coordinate_size)?);
+            point.extend_from_slice(&pad_ec_coordinate(unique.y().value(), coordinate_size)?);
+            Ok(encode_ec_pubkey_der(&point, curve_oid))
         }
-        _ => anyhow::bail!("Unsupported key type at 0x{:08X}", handle_val),
+        _ => anyhow::bail!("Unsupported key type (expected RSA or ECC)"),
     }
+}
 
+/// Export the public portion of a persistent key as PEM.
+pub(crate) fn cmd_key_export_pub(context: &mut TpmContext, handle_str: &str) -> Result<()> {
+    let handle_val = parse_handle(handle_str)?;
+    let obj_handle = persistent_to_esys(context, handle_val)?;
+    let key_handle = KeyHandle::from(obj_handle);
+
+    let (public, _, _) = context
+        .read_public(key_handle)
+        .context("Failed to read public area")?;
+
+    let pem = match &public {
+        Public::Rsa {
+            parameters, unique, ..
+        } => der_to_pem(
+            &encode_rsa_pubkey_der(unique.value(), &rsa_exponent_bytes(parameters.exponent())),
+            "RSA PUBLIC KEY",
+        ),
+        _ => der_to_pem(&public_key_spki_der(&public)?, "PUBLIC KEY"),
+    };
+    println!("{}", pem);
     Ok(())
 }
 

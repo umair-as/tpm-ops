@@ -70,6 +70,8 @@ The global `--tcti` flag selects the transport for every command; it defaults to
 
 **Quote trust model (important, see docs/security-model.md "Quote trust model").** `quote-verify` deliberately does **not** trust the nonce, PCR label, or AK public key carried inside the blob. The verifier must independently supply `--nonce`, `--pcrs`, and `--ak-pub-sha256` (a fingerprint provisioned over a trusted channel). Verification cross-checks the signed `TPMS_ATTEST` against all three, and also checks the blob's own metadata matches — do not "simplify" by trusting blob-internal values. The current `quote` command creates an *ephemeral* AK (fingerprint changes every run), suitable for local round-trip diagnostics; production remote attestation needs a pinned, provisioned AK.
 
+**Certificate requests** (`csr.rs`): `key csr` builds a PKCS#10 request by hand and signs it in the TPM. It requests no extensions on purpose; the CA decides what a certificate is for. ECC signatures are converted from the internal `R||S` form to DER here. CI verifies requests with `openssl req -verify`.
+
 **PEM export** (`pem.rs`) hand-encodes DER for RSA (`RSA PUBLIC KEY`) and ECC (`PUBLIC KEY` / SubjectPublicKeyInfo) public areas read back from persistent keys.
 
 ## Build metadata

@@ -185,6 +185,20 @@ jobs:
       - name: Run integration tests
         run: ./target/release/tpm-ops --tcti "swtpm:port=2321" test --nv-counter
 
+      - name: Verify certificate requests with OpenSSL
+        run: |
+          tpm() { ./target/release/tpm-ops --tcti "swtpm:port=2321" "$@"; }
+          for algo in rsa ecc; do
+            tpm key create --algo "$algo" --persist 0x81000010
+            tpm key csr 0x81000010 --cn "ci-$algo" --org tpm-ops --out request.csr
+            # OpenSSL can exit 0 on a bad signature, so check what it reports.
+            result=$(openssl req -in request.csr -verify -noout -subject 2>&1)
+            echo "$result"
+            grep -q "verify OK" <<<"$result"
+            grep -q "ci-$algo" <<<"$result"
+            tpm key delete 0x81000010
+          done
+
       - name: Stop swtpm
         if: always()
         run: pkill swtpm || true
