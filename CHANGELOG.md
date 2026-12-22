@@ -9,11 +9,16 @@ history.
 ### Security
 
 - Fold measured-boot research into security-model.md (#7) ([01ba1d7](https://github.com/umair-as/tpm-ops/commit/01ba1d7c3b14146d894b063b47849ea95922295b))
+- Harden counter increment, failed-TPM status and test cleanup ([57e9638](https://github.com/umair-as/tpm-ops/commit/57e9638bd6baf3cd899069776b3eea4af6a389ff))
 
 ### Features
 
 - Overhaul CLI UX — logging, --json, error cleanup, discoverability (#8) ([2f1b2c8](https://github.com/umair-as/tpm-ops/commit/2f1b2c87ca079fc1ebffc6fbfae60ae6572a6cee))
 - Add NV monotonic counters and a one-call status report ([b8c5140](https://github.com/umair-as/tpm-ops/commit/b8c514077cd3c3e80d47da66867c7316823d6cb8))
+
+### Fixes
+
+- Update picky-asn1-x509 to 0.12.1 for current stable Rust ([b4bba7f](https://github.com/umair-as/tpm-ops/commit/b4bba7fb3698fe2bb1605d4408a6704f8aadf531))
 
 ### Build and CI
 
@@ -21,6 +26,10 @@ history.
 - Refresh apt index before installing packages ([751c436](https://github.com/umair-as/tpm-ops/commit/751c4360df090015dd64e6118d0027a2956e9f23))
 - Install qemu-user for the aarch64 smoke test ([764d75a](https://github.com/umair-as/tpm-ops/commit/764d75a602bd17d5fdcb9ec0400f7be1994f6316))
 - Exclude arm64 from runner apt sources instead of pinning amd64 ([b59b5a9](https://github.com/umair-as/tpm-ops/commit/b59b5a96a291422f1a7df159d02510416c9841d6))
+
+### Chores
+
+- Bump version to 0.4.0 ([f7aa788](https://github.com/umair-as/tpm-ops/commit/f7aa788918f016eb02727564477d8e61608b89a8))
 
 ## [0.3.0](https://github.com/umair-as/tpm-ops/compare/v0.2.0...v0.3.0) - 2026-07-30
 
