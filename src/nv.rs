@@ -140,18 +140,26 @@ fn increment(
         .context("Failed to increment NV counter")
 }
 
+/// Pick how to authorize a read, or say why this tool cannot read the counter.
+fn read_auth(handle: NvIndexHandle, attributes: NvIndexAttributes) -> Result<NvAuth> {
+    if attributes.read_locked() {
+        anyhow::bail!("Counter is read-locked until the TPM is next reset");
+    }
+    if attributes.auth_read() {
+        Ok(NvAuth::NvIndex(handle))
+    } else if attributes.owner_read() {
+        Ok(NvAuth::Owner)
+    } else {
+        anyhow::bail!("Counter can only be read with a policy or platform authorization")
+    }
+}
+
 fn read(
     context: &mut TpmContext,
     handle: NvIndexHandle,
     attributes: NvIndexAttributes,
 ) -> Result<u64> {
-    let auth = if attributes.auth_read() {
-        NvAuth::NvIndex(handle)
-    } else if attributes.owner_read() {
-        NvAuth::Owner
-    } else {
-        anyhow::bail!("Counter can only be read with a policy or platform authorization");
-    };
+    let auth = read_auth(handle, attributes)?;
     let data = context
         .execute_with_session(Some(AuthSession::Password), |ctx| {
             ctx.nv_read(auth, handle, COUNTER_SIZE as u16, 0)
@@ -215,10 +223,21 @@ pub(crate) fn counter_read(context: &mut TpmContext, index: u32) -> Result<u64> 
 }
 
 /// Increment a counter and return its new value.
+///
+/// An increment cannot be undone, so a counter whose new value could not be
+/// reported is refused up front, and a later read failure says that the
+/// increment happened: a caller that retried would count twice.
 pub(crate) fn counter_increment(context: &mut TpmContext, index: u32) -> Result<u64> {
     let (handle, attributes) = load_counter(context, index)?;
+    read_auth(handle, attributes)
+        .with_context(|| format!("Refusing to increment 0x{:08X}", index))?;
     increment(context, handle, attributes)?;
-    read(context, handle, attributes)
+    read(context, handle, attributes).with_context(|| {
+        format!(
+            "Counter 0x{:08X} WAS incremented, but its new value could not be read; do not retry",
+            index
+        )
+    })
 }
 
 fn undefine(context: &mut TpmContext, handle: NvIndexHandle) -> Result<()> {
@@ -435,5 +454,31 @@ mod tests {
             .build()
             .unwrap();
         assert!(check_is_counter(0x0150_0001, ordinary, 8).is_err());
+    }
+
+    #[test]
+    fn unreadable_counters_are_refused_before_an_increment() {
+        let handle = NvIndexHandle::from(0x0150_0001);
+        let build = |auth: bool, owner: bool, locked: bool| {
+            NvIndexAttributesBuilder::new()
+                .with_nv_index_type(NvIndexType::Counter)
+                .with_owner_write(true)
+                .with_policy_read(true)
+                .with_auth_read(auth)
+                .with_owner_read(owner)
+                .with_read_locked(locked)
+                .build()
+                .unwrap()
+        };
+        assert!(matches!(
+            read_auth(handle, build(true, true, false)),
+            Ok(NvAuth::NvIndex(_))
+        ));
+        assert!(matches!(
+            read_auth(handle, build(false, true, false)),
+            Ok(NvAuth::Owner)
+        ));
+        assert!(read_auth(handle, build(false, false, false)).is_err());
+        assert!(read_auth(handle, build(true, true, true)).is_err());
     }
 }

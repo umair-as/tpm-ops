@@ -56,7 +56,9 @@ have an auth value set, persistent handles, NV indices, and PCRs 0, 1 and 7. Mea
 unit or dashboard that would otherwise call `version`, `selftest`, `info` and `pcr` separately.
 
 Exits `1` if the self-test fails or the TPM is locked out. The report is still printed in full,
-and with `--json` it is still a single object (`"healthy":false`).
+and with `--json` it is still a single object (`"healthy":false`). A TPM that failed its self-test
+refuses most commands; whatever it will not answer is shown as `unavailable`, and left out of the
+JSON object, which then also carries `selftest_error`.
 
 ```
 $ tpm-ops --tcti "swtpm:port=2321" status
@@ -340,7 +342,8 @@ new counter starts above the highest value any counter on that TPM has reached, 
 included.
 
 `increment` adds 1, cannot be undone, and prints the new value. `read` and `increment` refuse an
-index that is absent or is not a counter.
+index that is absent or is not a counter. `increment` also refuses a counter it could not read
+back; if the read-back itself fails, the error says the increment happened, so do not retry it.
 
 ```
 $ tpm-ops --tcti "swtpm:port=2321" nv counter create --index 0x01500001

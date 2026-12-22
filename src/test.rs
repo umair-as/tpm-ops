@@ -441,6 +441,9 @@ fn cmd_test_nv_counter(context: &mut TpmContext) -> Result<()> {
     }
 
     let start = counter_create(context, NV_TEST_INDEX)?;
+    // Cleanup may only remove a counter this run created: once ours is deleted,
+    // another process could define the same index.
+    let mut owned = true;
     let test_result = (|| {
         println!("  Created counter with start value {}", start);
         if counter_read(context, NV_TEST_INDEX)? != start {
@@ -472,7 +475,9 @@ fn cmd_test_nv_counter(context: &mut TpmContext) -> Result<()> {
 
         println!("  Deleting and recreating the counter...");
         counter_delete(context, NV_TEST_INDEX)?;
+        owned = false;
         let restarted = counter_create(context, NV_TEST_INDEX)?;
+        owned = true;
         if restarted <= start + 3 {
             anyhow::bail!(
                 "Recreated counter went back to {} (was {})",
@@ -484,10 +489,10 @@ fn cmd_test_nv_counter(context: &mut TpmContext) -> Result<()> {
         Ok(())
     })();
 
-    let cleanup_result = match handle_exists(context, NV_TEST_INDEX) {
-        Ok(true) => counter_delete(context, NV_TEST_INDEX),
-        Ok(false) => Ok(()),
-        Err(error) => Err(error),
+    let cleanup_result = if owned {
+        counter_delete(context, NV_TEST_INDEX)
+    } else {
+        Ok(())
     };
     combine_test_and_cleanup(test_result, cleanup_result, "NV test index")?;
 
