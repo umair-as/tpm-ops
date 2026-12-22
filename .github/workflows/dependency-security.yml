@@ -19,6 +19,12 @@ on:
       - ".github/workflows/dependency-security.yml"
   workflow_dispatch:
 
+# A new push to a PR cancels the run for the commit it replaces. Pushes to
+# main each get their own group, so those runs always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
