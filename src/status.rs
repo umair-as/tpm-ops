@@ -4,14 +4,16 @@
 use anyhow::{Context, Result};
 
 use tss_esapi::{
-    constants::{tss::TPM2_PERSISTENT_FIRST, CapabilityType, PropertyTag},
+    constants::{
+        tss::{TPM2_NV_INDEX_FIRST, TPM2_PERSISTENT_FIRST},
+        CapabilityType, PropertyTag,
+    },
     interface_types::algorithm::HashingAlgorithm,
     structures::CapabilityData,
     Context as TpmContext,
 };
 
 use crate::commands::{read_identity, read_pcr_digests, TpmIdentity, GIT_HASH, VERSION};
-use crate::nv::nv_entries;
 use crate::output::{print_json, Json};
 use crate::tpm::{list_handles, pcr_allocated, PERSISTENT_SRK_HANDLE};
 
@@ -79,10 +81,8 @@ struct NvSummary {
 }
 
 fn read_nv(context: &mut TpmContext) -> Result<NvSummary> {
-    let entries = nv_entries(context)?;
     Ok(NvSummary {
-        indices: entries.iter().map(|e| e.index).collect(),
-        // The TPM's own total also covers an index whose type could not be read.
+        indices: list_handles(context, TPM2_NV_INDEX_FIRST)?,
         counters: required_property(context, PropertyTag::NvCounters)?,
     })
 }

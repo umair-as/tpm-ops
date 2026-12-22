@@ -128,10 +128,12 @@ fn increment(
 ) -> Result<()> {
     let auth = if attributes.owner_write() {
         NvAuth::Owner
-    } else if attributes.auth_write() {
+    } else if attributes.auth_write() && attributes.no_da() {
         NvAuth::NvIndex(handle)
     } else {
-        anyhow::bail!("Counter can only be incremented with a policy or platform authorization");
+        anyhow::bail!(
+            "Counter does not allow an increment without a password, policy or platform auth"
+        );
     };
     context
         .execute_with_session(Some(AuthSession::Password), |ctx| {
@@ -141,16 +143,20 @@ fn increment(
 }
 
 /// Pick how to authorize a read, or say why this tool cannot read the counter.
+///
+/// This tool only ever sends an empty index password. That is a wrong guess on
+/// a password-protected index, and unless the index is exempt (`no_da`) enough
+/// wrong guesses lock the whole TPM, so there it is never tried.
 fn read_auth(handle: NvIndexHandle, attributes: NvIndexAttributes) -> Result<NvAuth> {
     if attributes.read_locked() {
         anyhow::bail!("Counter is read-locked until the TPM is next reset");
     }
-    if attributes.auth_read() {
+    if attributes.auth_read() && attributes.no_da() {
         Ok(NvAuth::NvIndex(handle))
     } else if attributes.owner_read() {
         Ok(NvAuth::Owner)
     } else {
-        anyhow::bail!("Counter can only be read with a policy or platform authorization")
+        anyhow::bail!("Counter does not allow a read without a password, policy or platform auth")
     }
 }
 
@@ -245,7 +251,10 @@ pub(crate) fn counter_increment(context: &mut TpmContext, index: u32) -> Result<
             index
         )
     })?;
-    increment(context, handle, attributes)?;
+    increment(context, handle, attributes).context(
+        "Increment not confirmed. If the connection to the TPM was lost it may still have \
+         counted: read the counter before retrying",
+    )?;
     read(context, handle, attributes).with_context(|| {
         format!(
             "Counter 0x{:08X} WAS incremented, but its new value could not be read; do not retry",
@@ -473,26 +482,33 @@ mod tests {
     #[test]
     fn unreadable_counters_are_refused_before_an_increment() {
         let handle = NvIndexHandle::from(0x0150_0001);
-        let build = |auth: bool, owner: bool, locked: bool| {
+        let build = |auth: bool, no_da: bool, owner: bool, locked: bool| {
             NvIndexAttributesBuilder::new()
                 .with_nv_index_type(NvIndexType::Counter)
                 .with_owner_write(true)
                 .with_policy_read(true)
                 .with_auth_read(auth)
+                .with_no_da(no_da)
                 .with_owner_read(owner)
                 .with_read_locked(locked)
                 .build()
                 .unwrap()
         };
         assert!(matches!(
-            read_auth(handle, build(true, true, false)),
+            read_auth(handle, build(true, true, true, false)),
             Ok(NvAuth::NvIndex(_))
         ));
         assert!(matches!(
-            read_auth(handle, build(false, true, false)),
+            read_auth(handle, build(false, true, true, false)),
             Ok(NvAuth::Owner)
         ));
-        assert!(read_auth(handle, build(false, false, false)).is_err());
-        assert!(read_auth(handle, build(true, true, true)).is_err());
+        // Without no_da a wrong index password counts towards TPM lockout.
+        assert!(matches!(
+            read_auth(handle, build(true, false, true, false)),
+            Ok(NvAuth::Owner)
+        ));
+        assert!(read_auth(handle, build(true, false, false, false)).is_err());
+        assert!(read_auth(handle, build(false, true, false, false)).is_err());
+        assert!(read_auth(handle, build(true, true, true, true)).is_err());
     }
 }
