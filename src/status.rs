@@ -13,7 +13,7 @@ use tss_esapi::{
 use crate::commands::{read_identity, read_pcr_digests, TpmIdentity, GIT_HASH, VERSION};
 use crate::nv::nv_entries;
 use crate::output::{print_json, Json};
-use crate::tpm::{allocated_hash_algorithms, list_handles, PERSISTENT_SRK_HANDLE};
+use crate::tpm::{list_handles, pcr_allocated, PERSISTENT_SRK_HANDLE};
 
 /// PCRs reported by `status`: firmware, firmware config, secure-boot state.
 const STATUS_PCRS: [u8; 3] = [0, 1, 7];
@@ -75,27 +75,33 @@ fn read_lockout(context: &mut TpmContext) -> Result<Lockout> {
 
 struct NvSummary {
     indices: Vec<u32>,
-    counters: usize,
-    counters_available: Option<u32>,
+    counters: u32,
 }
 
 fn read_nv(context: &mut TpmContext) -> Result<NvSummary> {
     let entries = nv_entries(context)?;
     Ok(NvSummary {
         indices: entries.iter().map(|e| e.index).collect(),
-        counters: entries.iter().filter(|e| e.kind == "counter").count(),
-        counters_available: live_property(context, PropertyTag::NvCountersAvail)?,
+        // The TPM's own total also covers an index whose type could not be read.
+        counters: required_property(context, PropertyTag::NvCounters)?,
     })
 }
 
-/// `None` if this TPM has no SHA-256 bank, which is a valid configuration.
+/// Reads the reported PCRs that the SHA-256 bank has; `None` if it has none of
+/// them. A TPM may allocate a bank partly or not at all, and still be healthy.
 fn read_pcrs(context: &mut TpmContext) -> Result<Option<Vec<(u8, String)>>> {
-    if !allocated_hash_algorithms(context)?.contains(&HashingAlgorithm::Sha256) {
+    let mut allocated = Vec::new();
+    for index in STATUS_PCRS {
+        if pcr_allocated(context, index, HashingAlgorithm::Sha256)? {
+            allocated.push(index);
+        }
+    }
+    if allocated.is_empty() {
         return Ok(None);
     }
-    STATUS_PCRS
-        .iter()
-        .map(|&index| {
+    allocated
+        .into_iter()
+        .map(|index| {
             let digests = read_pcr_digests(context, index, "sha256")?;
             let digest = digests
                 .first()
@@ -196,14 +202,13 @@ impl Report {
             fields.push(("persistent_handles", hex_list(&handles)));
         }
         if let Some(nv) = self.nv {
-            let mut nv_fields = vec![
-                ("indices", hex_list(&nv.indices)),
-                ("counters", Json::UInt(nv.counters as u64)),
-            ];
-            if let Some(room) = nv.counters_available {
-                nv_fields.push(("counters_available", Json::UInt(room.into())));
-            }
-            fields.push(("nv", Json::Object(nv_fields)));
+            fields.push((
+                "nv",
+                Json::Object(vec![
+                    ("indices", hex_list(&nv.indices)),
+                    ("counters", Json::UInt(nv.counters.into())),
+                ]),
+            ));
         }
         if let Some(pcrs) = self.pcrs {
             let pcrs = pcrs
@@ -275,17 +280,11 @@ impl Report {
             None => println!("  Keys:        unavailable"),
         }
         match &self.nv {
-            Some(nv) => {
-                print!(
-                    "  NV:          {} index(es), {} counter(s)",
-                    nv.indices.len(),
-                    nv.counters
-                );
-                match nv.counters_available {
-                    Some(room) => println!(", room for {} more counter(s)", room),
-                    None => println!(),
-                }
-            }
+            Some(nv) => println!(
+                "  NV:          {} index(es), {} counter(s)",
+                nv.indices.len(),
+                nv.counters
+            ),
             None => println!("  NV:          unavailable"),
         }
         match &self.pcrs {

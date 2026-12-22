@@ -58,8 +58,8 @@ unit or dashboard that would otherwise call `version`, `selftest`, `info` and `p
 Exits `1` if the self-test fails or the TPM is locked out. The report is still printed in full,
 and with `--json` it is still a single object (`"healthy":false`). A TPM that failed its self-test
 refuses most commands; whatever it will not answer is shown as `unavailable`, and left out of the
-JSON object, which then also carries `selftest_error`. PCRs are likewise unavailable on a TPM with no
-SHA-256 bank, which does not count as unhealthy.
+JSON object, which then also carries `selftest_error`. A PCR that the
+TPM's SHA-256 bank does not cover is left out too, which does not count as unhealthy.
 
 ```
 $ tpm-ops --tcti "swtpm:port=2321" status
@@ -70,7 +70,7 @@ TPM status: HEALTHY
   Lockout:     no (0 of 3 auth failures)
   Auth set:    owner no, endorsement no, lockout no
   Keys:        0 persistent (SRK absent)
-  NV:          1 index(es), 1 counter(s), room for 25 more counter(s)
+  NV:          1 index(es), 1 counter(s)
   PCR 0:       0000000000000000000000000000000000000000000000000000000000000000
   PCR 1:       0000000000000000000000000000000000000000000000000000000000000000
   PCR 7:       0000000000000000000000000000000000000000000000000000000000000000
@@ -344,7 +344,7 @@ included.
 
 `increment` adds 1, cannot be undone, and prints the new value. `read` and `increment` refuse an
 index that is absent or is not a counter. `increment` also refuses a counter it could not read
-back; if the read-back itself fails, the error says the increment happened, so do not retry it.
+back, including one another tool defined but never incremented; if the read-back itself fails, the error says the increment happened, so do not retry it.
 
 ```
 $ tpm-ops --tcti "swtpm:port=2321" nv counter create --index 0x01500001

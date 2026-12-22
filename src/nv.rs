@@ -230,13 +230,16 @@ pub(crate) fn counter_read(context: &mut TpmContext, index: u32) -> Result<u64> 
 pub(crate) fn counter_increment(context: &mut TpmContext, index: u32) -> Result<u64> {
     let (handle, attributes) = load_counter(context, index)?;
     // Attributes alone do not prove a read will work (the index may have a
-    // password), so do a real one. That needs a first increment to have happened.
-    let readable = if attributes.written() {
-        read(context, handle, attributes).map(|_| ())
-    } else {
-        read_auth(handle, attributes).map(|_| ())
-    };
-    readable.with_context(|| {
+    // password), so do a real one. A counter that was never incremented cannot
+    // be read at all, so there is no way to check it first.
+    if !attributes.written() {
+        anyhow::bail!(
+            "Refusing to increment 0x{:08X}: it has no value yet, so it cannot be checked \
+             first. Use a counter made by `nv counter create`",
+            index
+        );
+    }
+    read(context, handle, attributes).with_context(|| {
         format!(
             "Refusing to increment 0x{:08X}: its value cannot be read",
             index
