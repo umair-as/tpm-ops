@@ -174,7 +174,7 @@ jobs:
           timeout 5 bash -c 'until ss -tlnp | grep -q 2321; do sleep 0.1; done'
 
       - name: Run integration tests
-        run: ./target/release/tpm-ops --tcti "swtpm:port=2321" test
+        run: ./target/release/tpm-ops --tcti "swtpm:port=2321" test --nv-counter
 
       - name: Stop swtpm
         if: always()

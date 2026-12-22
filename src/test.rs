@@ -6,13 +6,17 @@ use crate::commands::{
     random_bytes, read_pcr_digests,
 };
 use crate::keys::{cmd_key_create, cmd_key_delete};
+use crate::nv::{counter_create, counter_delete, counter_increment, counter_read, nv_entries};
 use crate::quote::{cmd_quote, cmd_quote_verify, quote_public_fingerprint_from_file};
 use crate::seal::{cmd_seal, unseal_from_file};
 use crate::sign::{cmd_sign, sign_with_persistent_key};
-use crate::tpm::persistent_handle_exists;
+use crate::tpm::{handle_exists, persistent_handle_exists};
 use crate::verify::cmd_verify;
 
-pub(crate) fn cmd_test(context: &mut TpmContext) -> Result<()> {
+/// NV index reserved for `test --nv-counter`.
+pub(crate) const NV_TEST_INDEX: u32 = 0x0180_0FFF;
+
+pub(crate) fn cmd_test(context: &mut TpmContext, nv_counter: bool) -> Result<()> {
     println!("=== TPM Test Suite ===\n");
 
     println!("--- Test 1: TPM Self-Test ---");
@@ -93,6 +97,14 @@ pub(crate) fn cmd_test(context: &mut TpmContext) -> Result<()> {
 
     println!("--- Test 12: Policy-Bound Key (PCR Policy Session) ---");
     cmd_test_policy_bound_key(context)?;
+    println!();
+
+    println!("--- Test 13: NV Monotonic Counter ---");
+    if nv_counter {
+        cmd_test_nv_counter(context)?;
+    } else {
+        println!("  SKIPPED: leaves a permanent trace on the TPM; enable with --nv-counter");
+    }
     println!();
 
     println!("=== All Tests Passed! ===");
@@ -414,6 +426,83 @@ fn cmd_test_policy_bound_key(context: &mut TpmContext) -> Result<()> {
     combine_test_and_cleanup(test_result, cleanup_result, test_handle)?;
 
     println!("\nPolicy-bound key [OK]");
+    Ok(())
+}
+
+/// Test that a counter counts, and that deleting and recreating it cannot wind
+/// it back. The second half is why this is opt-in: it raises the start value of
+/// every counter created later on this TPM.
+fn cmd_test_nv_counter(context: &mut TpmContext) -> Result<()> {
+    if handle_exists(context, NV_TEST_INDEX)? {
+        anyhow::bail!(
+            "Test NV index 0x{:08X} is occupied; refusing to delete an unverified index",
+            NV_TEST_INDEX
+        );
+    }
+
+    let start = counter_create(context, NV_TEST_INDEX)?;
+    // Cleanup may only remove a counter this run created: once ours is deleted,
+    // another process could define the same index.
+    let mut owned = true;
+    let test_result = (|| {
+        println!("  Created counter with start value {}", start);
+        if counter_read(context, NV_TEST_INDEX)? != start {
+            anyhow::bail!("Counter read does not match the value reported by create");
+        }
+        for step in 1..=3 {
+            let value = counter_increment(context, NV_TEST_INDEX)?;
+            if value != start + step {
+                anyhow::bail!("Expected {} after increment, got {}", start + step, value);
+            }
+        }
+        println!("  Three increments counted exactly [OK]");
+
+        let entries = nv_entries(context)?;
+        if !entries
+            .iter()
+            .any(|e| e.index == NV_TEST_INDEX && e.kind == "counter" && e.written)
+        {
+            anyhow::bail!("Counter is missing from the NV inventory");
+        }
+        println!("  Counter listed in the NV inventory [OK]");
+
+        match counter_create(context, NV_TEST_INDEX) {
+            Ok(_) => anyhow::bail!("Creating an existing counter was incorrectly accepted"),
+            Err(error) if error.to_string().contains("already defined") => {}
+            Err(error) => return Err(error),
+        }
+        println!("  Second create refused [OK]");
+
+        println!("  Deleting and recreating the counter...");
+        counter_delete(context, NV_TEST_INDEX)?;
+        owned = false;
+        let restarted = counter_create(context, NV_TEST_INDEX)?;
+        owned = true;
+        if restarted <= start + 3 {
+            anyhow::bail!(
+                "Recreated counter went back to {} (was {})",
+                restarted,
+                start + 3
+            );
+        }
+        println!("  Recreated counter resumed at {} [OK]", restarted);
+        Ok(())
+    })();
+
+    let cleanup_result = if owned {
+        counter_delete(context, NV_TEST_INDEX)
+    } else {
+        Ok(())
+    };
+    combine_test_and_cleanup(test_result, cleanup_result, "NV test index")?;
+
+    match counter_read(context, NV_TEST_INDEX) {
+        Ok(_) => anyhow::bail!("Reading a deleted counter was incorrectly accepted"),
+        Err(error) if error.to_string().starts_with("No NV index found") => {}
+        Err(error) => return Err(error),
+    }
+    println!("  Reading a missing counter refused [OK]");
+    println!("\nNV counter [OK]");
     Ok(())
 }
 

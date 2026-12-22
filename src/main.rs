@@ -3,11 +3,13 @@
 mod cli;
 mod commands;
 mod keys;
+mod nv;
 mod output;
 mod pem;
 mod quote;
 mod seal;
 mod sign;
+mod status;
 mod test;
 mod tpm;
 mod verify;
@@ -18,7 +20,7 @@ use std::str::FromStr;
 use anyhow::{Context, Result};
 use clap::{CommandFactory, Parser};
 
-use cli::{Cli, Commands, KeyCommands, PcrAction};
+use cli::{Cli, Commands, CounterCommands, KeyCommands, NvCommands, PcrAction};
 use output::ColorChoice;
 use tss_esapi::tcti_ldr::TctiNameConf;
 
@@ -95,6 +97,7 @@ fn run(cli: Cli) -> Result<()> {
 
     match cli.command {
         Commands::Info => commands::cmd_info(&mut context, json),
+        Commands::Status => status::cmd_status(&mut context, json),
         Commands::Selftest { full } => commands::cmd_selftest(&mut context, full, json),
         Commands::Random { bytes } => commands::cmd_random(&mut context, bytes, json),
         Commands::Pcr {
@@ -196,7 +199,19 @@ fn run(cli: Cli) -> Result<()> {
                 keys::cmd_key_export_pub(&mut context, &handle)
             }
         },
-        Commands::Test => test::cmd_test(&mut context),
+        Commands::Nv(sub) => match sub {
+            NvCommands::List => nv::cmd_nv_list(&mut context, json),
+            NvCommands::Counter(action) => match action {
+                CounterCommands::Create { index } => {
+                    nv::cmd_counter_create(&mut context, &index, json)
+                }
+                CounterCommands::Read { index } => nv::cmd_counter_read(&mut context, &index, json),
+                CounterCommands::Increment { index } => {
+                    nv::cmd_counter_increment(&mut context, &index, json)
+                }
+            },
+        },
+        Commands::Test { nv_counter } => test::cmd_test(&mut context, nv_counter),
         Commands::Version | Commands::Completions { .. } => unreachable!(),
     }
 }

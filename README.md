@@ -8,10 +8,10 @@ Rust CLI for TPM 2.0 operations on the Infineon SLB9672. Targets Raspberry Pi 5 
 Yocto-based image, but works on any Linux system with a TPM kernel resource manager (or a
 software TPM, `swtpm`, for development).
 
-A single binary exposes: TPM identity/health/random (`info`, `selftest`, `random`), PCR read and
+A single binary exposes: TPM identity/health/random (`info`, `status`, `selftest`, `random`), PCR read and
 (gated) extend/reset (`pcr`), hashing (`hash`), persistent and ephemeral signing including
-PCR-policy-bound keys (`key`, `sign`, `verify`), PCR-policy-sealed secrets (`seal`, `unseal`),
-and remote attestation (`quote`, `quote-verify`).
+PCR-policy-bound keys (`key`, `sign`, `verify`), monotonic NV counters (`nv`),
+PCR-policy-sealed secrets (`seal`, `unseal`), and remote attestation (`quote`, `quote-verify`).
 
 ## Quick start
 

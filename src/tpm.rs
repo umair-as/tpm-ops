@@ -79,11 +79,39 @@ pub(crate) fn persistent_handle_exists(context: &mut TpmContext, handle_val: u32
         return Ok(false);
     }
 
+    handle_exists(context, handle_val)
+}
+
+/// List every handle of the same type (top byte) as `first`, starting there.
+pub(crate) fn list_handles(context: &mut TpmContext, first: u32) -> Result<Vec<u32>> {
+    let mut found = Vec::new();
+    let mut next = first;
+    loop {
+        let (data, more) = context
+            .get_capability(CapabilityType::Handles, next, 32)
+            .context("Failed to enumerate TPM handles")?;
+        let CapabilityData::Handles(handles) = data else {
+            anyhow::bail!("TPM returned an unexpected capability type");
+        };
+        found.extend(handles.as_ref().iter().map(|&h| u32::from(h)));
+        match found.last() {
+            Some(&last) if more && last >= next => next = last + 1,
+            _ => return Ok(found),
+        }
+    }
+}
+
+/// Check whether a correctly typed handle (persistent or NV) is defined.
+///
+/// Like `persistent_handle_exists`, this probes with GetCapability so that an
+/// absent handle does not trigger tss2 C-library error logs. The caller must
+/// have checked the handle's type byte.
+pub(crate) fn handle_exists(context: &mut TpmContext, handle_val: u32) -> Result<bool> {
     // GetCapability returns handles >= property, up to count. Ask for 1 starting
     // at our exact handle — if it exists it will be the first (and only) result.
     let (cap, _more) = context
         .get_capability(CapabilityType::Handles, handle_val, 1)
-        .context("Failed to query persistent handles")?;
+        .context("Failed to query TPM handles")?;
 
     if let CapabilityData::Handles(handles) = cap {
         for &h in handles.as_ref() {
@@ -141,6 +169,31 @@ pub(crate) fn allocated_hash_algorithms(context: &mut TpmContext) -> Result<Vec<
             HashingAlgorithm::try_from(raw.hash).ok()
         })
         .collect())
+}
+
+/// Whether one PCR is allocated in a bank. A bank can cover only some PCRs, so
+/// `allocated_hash_algorithms` is not enough to know that a read will succeed.
+pub(crate) fn pcr_allocated(
+    context: &mut TpmContext,
+    index: u8,
+    algo: HashingAlgorithm,
+) -> Result<bool> {
+    let (cap, _more) = context
+        .get_capability(CapabilityType::AssignedPcr, 0, 8)
+        .context("Failed to query allocated PCR banks")?;
+    let CapabilityData::AssignedPcr(list) = cap else {
+        anyhow::bail!("TPM returned an unexpected capability type");
+    };
+    Ok(list.get_selections().iter().any(|selection| {
+        let raw: TPMS_PCR_SELECTION = (*selection).into();
+        HashingAlgorithm::try_from(raw.hash).ok() == Some(algo) && selects_pcr(&raw, index)
+    }))
+}
+
+fn selects_pcr(selection: &TPMS_PCR_SELECTION, index: u8) -> bool {
+    let byte = usize::from(index / 8);
+    byte < usize::from(selection.sizeofSelect)
+        && selection.pcrSelect[byte] & (1 << (index % 8)) != 0
 }
 
 /// RAII guard that flushes a transient TPM key handle on drop.
@@ -375,4 +428,24 @@ pub(crate) fn pcr_selection_sha256(indices: &[u8]) -> Result<PcrSelectionList> {
         .with_selection(HashingAlgorithm::Sha256, &slots)
         .build()
         .context("Failed to build PCR selection")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_pcr_banks_report_each_pcr_separately() {
+        let selection = TPMS_PCR_SELECTION {
+            hash: 0x000B,
+            sizeofSelect: 3,
+            pcrSelect: [0b1000_0001, 0, 0b1000_0000, 0xFF],
+        };
+        assert!(selects_pcr(&selection, 0));
+        assert!(!selects_pcr(&selection, 1));
+        assert!(selects_pcr(&selection, 7));
+        assert!(selects_pcr(&selection, 23));
+        // Beyond sizeofSelect: the byte is not part of the selection.
+        assert!(!selects_pcr(&selection, 24));
+    }
 }

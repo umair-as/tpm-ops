@@ -20,8 +20,8 @@ use crate::tpm::{allocated_hash_algorithms, check_pcr_index, hash_algo_name, par
 /// boot state) are not, and extending them is irreversible until reboot.
 const UNRESTRICTED_PCRS: [u8; 2] = [16, 23];
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-const GIT_HASH: &str = env!("TPM_OPS_GIT_HASH");
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const GIT_HASH: &str = env!("TPM_OPS_GIT_HASH");
 
 pub(crate) fn cmd_version(json: bool) -> Result<()> {
     if json {
@@ -45,9 +45,16 @@ fn get_property(context: &mut TpmContext, tag: PropertyTag) -> Result<Option<u32
         .context("Failed to read TPM property")
 }
 
-pub(crate) fn cmd_info(context: &mut TpmContext, json: bool) -> Result<()> {
-    debug!("=== TPM Information ===");
+/// What a TPM says about itself; shared by `info` and `status`.
+pub(crate) struct TpmIdentity {
+    pub manufacturer_raw: u32,
+    pub manufacturer: String,
+    pub vendor: String,
+    pub firmware: Option<String>,
+    pub spec_revision: Option<String>,
+}
 
+pub(crate) fn read_identity(context: &mut TpmContext) -> Result<TpmIdentity> {
     let manufacturer = get_property(context, PropertyTag::Manufacturer)?.ok_or_else(|| {
         anyhow::anyhow!("TPM did not report manufacturer — device may be unresponsive")
     })?;
@@ -74,8 +81,30 @@ pub(crate) fn cmd_info(context: &mut TpmContext, json: bool) -> Result<()> {
         .map(|b| b as char)
         .collect::<String>();
 
-    let firmware = get_property(context, PropertyTag::FirmwareVersion1)?;
-    let revision = get_property(context, PropertyTag::Revision)?;
+    let firmware = get_property(context, PropertyTag::FirmwareVersion1)?
+        .map(|fw1| format!("{}.{}", fw1 >> 16, fw1 & 0xFFFF));
+    let spec_revision = get_property(context, PropertyTag::Revision)?
+        .map(|rev| format!("{}.{}", rev / 100, rev % 100));
+
+    Ok(TpmIdentity {
+        manufacturer_raw: manufacturer,
+        manufacturer: mfr_str,
+        vendor: vendor_str,
+        firmware,
+        spec_revision,
+    })
+}
+
+pub(crate) fn cmd_info(context: &mut TpmContext, json: bool) -> Result<()> {
+    debug!("=== TPM Information ===");
+
+    let TpmIdentity {
+        manufacturer_raw: manufacturer,
+        manufacturer: mfr_str,
+        vendor: vendor_str,
+        firmware,
+        spec_revision,
+    } = read_identity(context)?;
 
     if json {
         print_json(
@@ -87,19 +116,10 @@ pub(crate) fn cmd_info(context: &mut TpmContext, json: bool) -> Result<()> {
                     Json::Str(format!("0x{:08x}", manufacturer)),
                 ),
                 ("vendor", Json::Str(vendor_str)),
-                (
-                    "firmware",
-                    match firmware {
-                        Some(fw1) => Json::Str(format!("{}.{}", fw1 >> 16, fw1 & 0xFFFF)),
-                        None => Json::Str(String::new()),
-                    },
-                ),
+                ("firmware", Json::Str(firmware.unwrap_or_default())),
                 (
                     "spec_revision",
-                    match revision {
-                        Some(rev) => Json::Str(format!("{}.{}", rev / 100, rev % 100)),
-                        None => Json::Str(String::new()),
-                    },
+                    Json::Str(spec_revision.unwrap_or_default()),
                 ),
             ],
         );
@@ -110,11 +130,11 @@ pub(crate) fn cmd_info(context: &mut TpmContext, json: bool) -> Result<()> {
     if !vendor_str.is_empty() {
         println!("Vendor: {}", vendor_str);
     }
-    if let Some(fw1) = firmware {
-        println!("Firmware: {}.{}", fw1 >> 16, fw1 & 0xFFFF);
+    if let Some(firmware) = firmware {
+        println!("Firmware: {}", firmware);
     }
-    if let Some(rev) = revision {
-        println!("Spec Revision: {}.{}", rev / 100, rev % 100);
+    if let Some(revision) = spec_revision {
+        println!("Spec Revision: {}", revision);
     }
 
     println!("\nTPM is accessible and responding [OK]");
